@@ -1,0 +1,78 @@
+# Resource manifest for Harbor evaluation harness.
+# All file paths are relative to this directory (environment/).
+schema: weekly-skill.resources/1
+
+skill:
+  name: weekly-skill
+  version: "5.0.0"
+  entrypoint: ../SKILL.md
+
+runtime:
+  python: ">=3.9"
+  required: []
+  recommended:
+    - name: pymupdf
+      why: span-level bbox, font size/boldness, table detection (crash-isolated), and flagged-page rendering
+      fallback: pdfplumber -> pdftotext (-bbox-layout)
+    - name: pdfplumber
+      why: secondary layout and table extraction backend
+    - name: pillow
+      why: image handling for OCR / synthetic self-test
+  optional:
+    - name: pytesseract
+      why: Python wrapper for Tesseract OCR on scanned or garbled pages
+    - name: reportlab
+      why: runtime synthetic PDF generation in scripts/selftest.py (not needed for parsing)
+  system:
+    - name: pdftotext
+      package: poppler-utils
+      why: CLI fallback backend (-bbox-layout)
+    - name: pdftoppm
+      package: poppler-utils
+      why: page rendering fallback for OCR and flagged pages
+    - name: tesseract
+      package: tesseract-ocr
+      why: OCR engine for scanned or unmapped-glyph pages
+
+files:
+  - path: ../SKILL.md
+    kind: skill
+    required: true
+  - path: ../README.md
+    kind: doc
+  - path: ../scripts/pdfparse.py
+    kind: cli
+    role: layout-aware PDF parser with subprocess-isolated table extraction, OCR, and flagged-page rendering
+  - path: ../scripts/locate.py
+    kind: cli
+    role: section tree index, keyword/regex search, and strict anti-hallucination quote/number verifier
+  - path: ../scripts/make_result.py
+    kind: cli
+    role: output_contract-adaptive result.json skeleton init, finalize, and strict validator
+  - path: ../scripts/selftest.py
+    kind: test
+    role: self-contained regression suite covering P0/P1 layout, OCR fallback, adversarial quotes, and contract validation
+  - path: ../scripts/benchmark_compare.py
+    kind: benchmark
+    role: A/B comparison against raw text extraction (coverage, latency, header leak, tables, structure)
+  - path: ../references/method.md
+    kind: doc
+  - path: ../references/failure_modes.md
+    kind: doc
+  - path: ../references/result_schema.md
+    kind: doc
+  - path: ../references/benchmark_results.md
+    kind: benchmark
+    role: local A/B comparison table against raw text extraction (non-official cases)
+  - path: ../examples/minimal_example.md
+    kind: example
+
+assets:
+  binary: []
+  note: All bundled files are UTF-8 text. scripts/selftest.py generates synthetic PDFs at runtime when reportlab is installed.
+
+invocation:
+  probe: "python3 scripts/pdfparse.py --probe"
+  parse: "python3 scripts/pdfparse.py <PDF> --out /app/work/parsed --ocr auto --lang eng"
+  selftest: "python3 scripts/selftest.py"
+  benchmark: "python3 scripts/benchmark_compare.py <PDF>"
