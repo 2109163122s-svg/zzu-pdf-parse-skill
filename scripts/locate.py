@@ -228,12 +228,23 @@ def cmd_verify(doc: dict, answers_path: str, strict: bool):
         if quote and target_text is not None and rec["status"] == "verified":
             qn, tn = norm(quote), norm(target_text)
             q_nums = extract_numbers(quote)
-            missing_nums = [num for num in q_nums if num not in target_text and num not in tn]
+            t_num_set = set(extract_numbers(target_text))
+            missing_nums = [num for num in q_nums if num not in t_num_set]
+            # Word-boundary verbatim check: prevent trimming prefix/suffix of a word or number (e.g. '5 mg' inside '15 mg')
+            wb_ok = bool(qn) and (
+                re.search(rf"(?<![A-Za-z0-9.]){re.escape(qn)}(?![A-Za-z0-9.])", tn) is not None
+                if (qn[0].isalnum() and qn[-1].isalnum())
+                else qn in tn
+            )
             if missing_nums:
                 rec["status"] = "quote_mismatch"
-                rec["issues"].append(f"numbers not found in block: {missing_nums}")
-            elif qn not in tn:
-                ratio = best_window_ratio(qn, tn)
+                rec["issues"].append(f"numbers not found as standalone tokens in block: {missing_nums}")
+            elif not wb_ok:
+                if qn in tn:
+                    rec["status"] = "quote_mismatch"
+                    rec["issues"].append("quote trims word or numeric boundary (e.g. '5 mg' inside '15 mg')")
+                else:
+                    ratio = best_window_ratio(qn, tn)
                 qw = content_words(quote)
                 tw = content_words(target_text)
                 missing_words = sorted(qw - tw)
@@ -253,6 +264,8 @@ def cmd_verify(doc: dict, answers_path: str, strict: bool):
                     )
                     if best[1] and best[0] > 0.65:
                         rec["suggested_block"] = {"id": best[1], "page": best[2], "ratio": round(best[0], 3)}
+            elif qn in tn:
+                pass
 
         if rec["status"] == "verified":
             n_verified += 1

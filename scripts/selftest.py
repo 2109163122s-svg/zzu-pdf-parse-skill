@@ -240,19 +240,58 @@ def main():
                                  os.path.join(parsed_dir, "doc.json"), ok_path, "--strict"], expect_rc=0))
         assert ok_out["all_passed"] is True
 
-        # Contract validator: null required field with status=='success' MUST fail
+        # Contract validator: missing required field with status=='success' in answers MUST fail validate
         case_path = os.path.join(td, "case.json")
         res_path = os.path.join(td, "result.json")
         json.dump({"case_id": "t1", "output_contract": {"title": "str", "missing_req": "str", "evidence": "list"}},
                   open(case_path, "w", encoding="utf-8"))
         run([sys.executable, os.path.join(SCRIPTS, "make_result.py"), "init", "--case", case_path, "--out", res_path])
+        # Simulate an optimistic answers.json claiming status='success' while missing 'missing_req'
         run([sys.executable, os.path.join(SCRIPTS, "make_result.py"), "finalize",
              "--case", case_path, "--answers", ok_path, "--doc", os.path.join(parsed_dir, "doc.json"), "--out", res_path])
+        fin_t1 = json.load(open(res_path, encoding="utf-8"))
+        # Auto-downgraded to partial because missing_req was unanswered, and missing_req is coerced to "" (not null)
+        assert fin_t1["status"] == "partial" and fin_t1["missing_req"] == "" and "missing_req" in fin_t1["unanswered_parts"], fin_t1
+        # If an external writer forces status='success' with unanswered_parts, validate MUST reject (rc=1)
+        fin_t1["status"] = "success"
+        json.dump(fin_t1, open(res_path, "w", encoding="utf-8"))
         val_fail = json.loads(run([sys.executable, os.path.join(SCRIPTS, "make_result.py"), "validate",
                                    "--case", case_path, "--result", res_path], expect_rc=1))
         assert val_fail["valid"] is False, val_fail
 
-    print("ALL 8 REGRESSION SUITES PASSED!")
+        # 9. Word/numeric boundary check: '5 mg' inside '15 mg' MUST fail under --strict
+        wb_doc_p = os.path.join(td, "wb_doc.json")
+        json.dump({"blocks": [{"id": "p1-b1", "page": 1, "text": "Patients received 15 mg daily."}], "tables": []}, open(wb_doc_p, "w", encoding="utf-8"))
+        wb_ans_p = os.path.join(td, "wb_ans.json")
+        json.dump({"evidence": [{"field": "dose", "page": 1, "block": "p1-b1", "quote": "5 mg daily"}]}, open(wb_ans_p, "w", encoding="utf-8"))
+        wb_out = json.loads(run([sys.executable, os.path.join(SCRIPTS, "locate.py"), "verify", wb_doc_p, wb_ans_p, "--strict"], expect_rc=1))
+        assert wb_out["all_passed"] is False and wb_out["failed"] == 1, wb_out
+
+        # 10. Full complete finalize with verification.checks & artifacts & dual-status
+        full_ans_p = os.path.join(td, "full_ans.json")
+        json.dump({"title": summary["title_guess"], "missing_req": "reported", "status": "success",
+                   "evidence": [{"field": "A", "page": abs_blk["page"], "block": abs_blk["id"], "quote": "mainly reside in mucosal surfaces"}]},
+                  open(full_ans_p, "w", encoding="utf-8"))
+        ver_p = os.path.join(td, "ver.json")
+        open(ver_p, "w", encoding="utf-8").write(json.dumps(ok_out))
+        full_res_p = os.path.join(td, "full_out", "result.json")
+        run([sys.executable, os.path.join(SCRIPTS, "make_result.py"), "finalize",
+             "--case", case_path, "--answers", full_ans_p, "--doc", os.path.join(parsed_dir, "doc.json"),
+             "--verify", ver_p, "--artifacts-dir", parsed_dir, "--out", full_res_p])
+        full_res = json.load(open(full_res_p, encoding="utf-8"))
+        assert full_res["status"] == "success" and full_res["case_status"] == "complete" and full_res["parse_status"] == "ok"
+        assert len(full_res["verification"]["checks"]) == 6 and len(full_res["artifacts"]) >= 2
+        val_ok = json.loads(run([sys.executable, os.path.join(SCRIPTS, "make_result.py"), "validate", "--case", case_path, "--result", full_res_p]))
+        assert val_ok["valid"] is True
+
+        # 11. examples/result.example.json schema sync guard
+        ex_p = os.path.join(os.path.dirname(SCRIPTS), "examples", "result.example.json")
+        if os.path.exists(ex_p):
+            ex_d = json.load(open(ex_p, encoding="utf-8"))
+            assert "_example_notice" in ex_d and isinstance(ex_d.get("artifacts"), list)
+            assert {c["name"] for c in ex_d["verification"]["checks"]} == {c["name"] for c in full_res["verification"]["checks"]}
+
+    print("ALL 11 REGRESSION SUITES PASSED!")
     return 0
 
 
