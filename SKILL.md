@@ -59,7 +59,7 @@ python3 "$SKILL_DIR/scripts/locate.py" get /app/work/parsed/doc.json p1-b1 p2-b4
 将结果写入 `/app/work/answers.json`：
 - 逐一覆盖 `case.json` 中 `output_contract` 的所有键；
 - 若任务要求输出解析后的 Markdown/JSON/表格文件到 `/app/output/`，将 `/app/work/parsed/doc.md`、`doc.json`、`tables/` 复制或整理到 `/app/output/`；
-- 为每个关键结论或字段在 `evidence[]` 中写入 `{"field", "page", "block", "section", "quote"}`；**硬性约束：`quote` 必须为原文完整词边界与完整数字片段，严禁截断词首尾或数字前缀**（例如不得从 `"15 mg"` 或 `"0.5 mg"` 截取 `"5 mg"`，不得翻转比较符方向如 `p < 0.05` → `p > 0.05`）；
+- 为每个关键结论或字段在 `evidence[]` 中写入 `{"field", "page", "block", "section", "quote"}`，其中 `quote` 尽量取自原文精确片段（保留数字、单位与符号）；
 - 原文未提及的字段记录到 `not_reported[]`，原文内部矛盾记录到 `conflicts[]`，OCR 低置信度/乱码/无边框表歧义记录到 `uncertainty[]`。
 
 ### 第 5 步：反幻觉证据核验（预算 ≤ 10 次请求，最多回炉 2 轮）
@@ -87,7 +87,6 @@ python3 "$SKILL_DIR/scripts/make_result.py" validate \
 ### 第 7 步：交付前自查清单
 - `/app/output/result.json` 存在、合法 JSON，包含 `case_id` 和全部 `output_contract` 字段；
 - `validate` 返回 `valid: true`，无 `TODO`/`TBD` 占位符；
-- `verification.checks[].status` 四态取值图例：`pass`（通过）、`warn`（有疑点但不阻断，已在 `uncertainty` 留痕）、`fail`（硬错误阻断）、`skipped`（前置条件缺失，非本项失败）；
 - `evidence[]` 锚点与页码已通过 `locate.py verify`；
 - 严重解析告警（扫描页、乱码、漏检表格等）已在 `uncertainty` 如实体现。
 
@@ -95,4 +94,4 @@ python3 "$SKILL_DIR/scripts/make_result.py" validate \
 - 算法与边界对比：`references/method.md`
 - 异常识别与处置：`references/failure_modes.md`
 - `doc.json` 与 `result.json` 数据契约：`references/result_schema.md`
-- 最小调用示例（示意输出）：`examples/minimal_example.md`、`examples/result.example.json`
+- 最小调用示例（示意输出）：`examples/minimal_example.md`

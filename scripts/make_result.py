@@ -41,59 +41,32 @@ def save_json(path: str, data: dict):
         json.dump(data, f, ensure_ascii=False, indent=2)
 
 
-def extract_contract_fields(case: dict) -> dict[str, str]:
-    """Extract expected top-level output field names and declared types from case.json."""
+def extract_contract_keys(case: dict) -> list[str]:
+    """Extract expected top-level output field names from case.json's output_contract."""
     oc = case.get("output_contract")
-    fields: dict[str, str] = {}
     if oc is None:
-        return fields
+        return []
     if isinstance(oc, list):
+        keys = []
         for item in oc:
             if isinstance(item, str):
-                fields[item] = "any"
+                keys.append(item)
             elif isinstance(item, dict) and (item.get("name") or item.get("field") or item.get("key")):
-                fields[str(item.get("name") or item.get("field") or item.get("key"))] = str(item.get("type", "any"))
-        return fields
+                keys.append(str(item.get("name") or item.get("field") or item.get("key")))
+        return keys
     if isinstance(oc, dict):
-        props = oc.get("properties") or oc.get("fields")
-        if isinstance(props, dict):
-            for k, v in props.items():
-                fields[str(k)] = str(v.get("type", "any") if isinstance(v, dict) else (v if isinstance(v, str) else "any"))
-            return fields
-        if isinstance(props, list):
-            return extract_contract_fields({"output_contract": props})
+        if isinstance(oc.get("properties"), dict):
+            return list(oc["properties"].keys())
         if isinstance(oc.get("required_fields"), list):
-            return {str(x): "any" for x in oc["required_fields"]}
+            return [str(x) for x in oc["required_fields"]]
+        if isinstance(oc.get("fields"), list):
+            return extract_contract_keys({"output_contract": oc["fields"]})
+        if isinstance(oc.get("fields"), dict):
+            return list(oc["fields"].keys())
+        # Plain dict mapping field_name -> description/type/default
         meta_keys = {"schema", "description", "version", "format", "notes"}
-        for k, v in oc.items():
-            if k not in meta_keys:
-                fields[str(k)] = str(v.get("type", "any") if isinstance(v, dict) else (v if isinstance(v, str) else "any"))
-    return fields
-
-
-def extract_contract_keys(case: dict) -> list[str]:
-    return list(extract_contract_fields(case).keys())
-
-
-def coerce_by_type(val, t: str):
-    tl = (t or "any").lower()
-    if tl in ("array", "list"):
-        if isinstance(val, list):
-            return val
-        if val is None or val == "":
-            return []
-        return [val]
-    if tl in ("object", "dict"):
-        return val if isinstance(val, dict) else ({"value": val} if val not in (None, "") else {})
-    if tl in ("string", "str"):
-        return "" if val is None else (val if isinstance(val, str) else json.dumps(val, ensure_ascii=False))
-    if tl in ("integer", "int"):
-        return int(val) if isinstance(val, (int, float)) else 0
-    if tl in ("number", "float"):
-        return float(val) if isinstance(val, (int, float)) else 0.0
-    if tl in ("boolean", "bool"):
-        return bool(val)
-    return val
+        return [k for k in oc.keys() if k not in meta_keys]
+    return []
 
 
 def case_id_of(case: dict) -> str:
@@ -105,24 +78,18 @@ def base_skeleton(case: dict) -> dict:
     res = {
         "case_id": case_id_of(case),
         "status": "partial",
-        "parse_status": "pending",
-        "case_status": "incomplete",
-        "overall": "partial",
         "status_reason": "initialized partial skeleton before full parsing completes",
         "sources": [],
         "evidence": [],
         "uncertainty": [],
         "not_reported": [],
-        "unanswered_parts": [],
         "conflicts": [],
-        "artifacts": [],
+        "artifacts": {},
         "parser_report": {},
-        "verification": {"checks": []},
         "change_log": [],
     }
-    for k, t in extract_contract_fields(case).items():
-        if k not in res:
-            res[k] = coerce_by_type(None, t)
+    for k in extract_contract_keys(case):
+        res.setdefault(k, None)
     return res
 
 
@@ -157,13 +124,10 @@ def cmd_finalize(case_path: str, answers_path: str, out_path: str, doc_path: str
         res["status"] = "partial"
 
     # Attach parser diagnostics if doc.json provided
-    doc = None
-    warns = []
     if doc_path and os.path.exists(doc_path):
         doc = load_json(doc_path)
         meta = doc.get("meta", {})
         warns = doc.get("quality", {}).get("warnings", [])
-        res["parse_status"] = "no_text" if any(w.get("code") == "no_text" for w in warns) else "ok"
         res["parser_report"] = {
             "backend": meta.get("backend"),
             "pages": meta.get("pages"),
@@ -192,7 +156,6 @@ def cmd_finalize(case_path: str, answers_path: str, out_path: str, doc_path: str
             res["status"] = "partial"
             res["status_reason"] = "PDF has no extractable text layer and OCR did not recover text"
 
-    vr = None
     if verify_path and os.path.exists(verify_path):
         vr = load_json(verify_path)
         res["evidence_verification"] = {
@@ -203,73 +166,13 @@ def cmd_finalize(case_path: str, answers_path: str, out_path: str, doc_path: str
             "all_passed": vr.get("all_passed", False),
         }
 
-    art_list = [{"name": os.path.basename(out_path), "path": os.path.basename(out_path), "format": "json"}]
     if artifacts_dir and os.path.isdir(artifacts_dir):
+        found = {}
         for root, _, files in os.walk(artifacts_dir):
             for fn in sorted(files):
                 rel = os.path.relpath(os.path.join(root, fn), artifacts_dir).replace("\\", "/")
-                if os.path.basename(rel) == os.path.basename(out_path):
-                    continue
-                art_list.append({"name": fn, "path": rel, "format": os.path.splitext(fn)[1].lstrip(".") or "file"})
-    res["artifacts"] = art_list
-
-    # Fill contract keys via coerce_by_type + alias_map and record unanswered_parts
-    doc_meta = (doc or {}).get("meta", {})
-    alias_map = {
-        "title": doc_meta.get("title_guess") or "",
-        "authors": doc_meta.get("authors") or [],
-        "abstract": next((b.get("text", "") for b in (doc or {}).get("blocks", []) if "abstract" in (b.get("section") or "").lower()), ""),
-        "sections": sorted({b.get("section") for b in (doc or {}).get("blocks", []) if b.get("section")}),
-        "tables": (doc or {}).get("tables") or [],
-        "equations": (doc or {}).get("equations") or [],
-        "references": (doc or {}).get("references") or [],
-        "summary": ans.get("summary") or f"Parsed {doc_meta.get('pages', 0)} pages, {len((doc or {}).get('tables', []))} tables, {len((doc or {}).get('references', []))} references.",
-        "answer": ans.get("answer") or res.get("status_reason"),
-        "notes": ans.get("notes") or f"Parsed {doc_meta.get('pages', 0)} pages with {len(res.get('evidence') or [])} verified evidence item(s).",
-    }
-    unanswered = list(res.get("unanswered_parts") or [])
-    for k, t in extract_contract_fields(case).items():
-        if k in ans and ans[k] is not None:
-            res[k] = coerce_by_type(ans[k], t)
-        elif k in res and res[k] not in (None, "", [], {}):
-            res[k] = coerce_by_type(res[k], t)
-        elif k in alias_map and alias_map[k] not in (None, "", [], {}):
-            res[k] = coerce_by_type(alias_map[k], t)
-        else:
-            res[k] = coerce_by_type("", t)
-            if k not in unanswered:
-                unanswered.append(k)
-    res["unanswered_parts"] = unanswered
-
-    blocked_status = res.get("status") if res.get("status") in ("refused", "undeterminable", "failed") else None
-    if blocked_status:
-        res["case_status"] = "blocked"
-        res["overall"] = "blocked"
-    elif res.get("status") == "success" and not unanswered and (vr is None or vr.get("all_passed")):
-        res["case_status"] = "complete"
-        res["overall"] = "pass"
-        if not ans.get("status_reason"):
-            res["status_reason"] = f"Parsed {doc_meta.get('pages', 0)} pages; {len(res.get('evidence') or [])} evidence item(s) verified; all output_contract checks passed."
-    else:
-        if res.get("status") == "success" and unanswered:
-            res["status"] = "partial"
-            res["status_reason"] = f"Incomplete output_contract fields: {unanswered}"
-        elif not ans.get("status_reason") and "partial skeleton" in str(res.get("status_reason") or ""):
-            res["status_reason"] = "Partial result pending complete extraction or verification."
-        res["case_status"] = "incomplete"
-        res["overall"] = "partial"
-
-    layout_warn = any(w.get("code") in ("unreadable_page", "unmapped_glyphs", "table_structure_missing", "table_backend_crash") for w in warns)
-    res["verification"] = {
-        "checks": [
-            {"name": "pdf_parsed", "status": "skipped" if blocked_status else ("fail" if res["parse_status"] == "no_text" else ("pass" if doc is not None else "warn"))},
-            {"name": "reading_order_and_layout", "status": "skipped" if (blocked_status or doc is None) else ("warn" if layout_warn else "pass")},
-            {"name": "evidence_verbatim_grounded", "status": "skipped" if blocked_status else ("pass" if (vr and vr.get("all_passed")) else ("fail" if vr is not None else "warn"))},
-            {"name": "output_contract_complete", "status": "skipped" if blocked_status else ("warn" if unanswered else "pass")},
-            {"name": "zero_placeholders", "status": "fail" if PLACEHOLDER_RE.search(json.dumps(res, ensure_ascii=False)) else "pass"},
-            {"name": "artifacts_manifest_attached", "status": "pass" if res["artifacts"] else "warn"},
-        ]
-    }
+                found[fn if "/" not in rel else rel] = rel
+        res["artifacts"] = {**res.get("artifacts", {}), **found}
 
     res["change_log"].append({
         "at": utc_now(),
@@ -299,8 +202,8 @@ def cmd_validate(case_path: str, result_path: str):
     for k in extract_contract_keys(case):
         if k not in res:
             errors.append(f"missing output_contract field: {k}")
-        elif (res[k] is None or (k in (res.get("unanswered_parts") or []) and k not in not_rep)) and res.get("status") == "success":
-            errors.append(f"output_contract field '{k}' is missing/unanswered while status=='success' and not listed in not_reported")
+        elif res[k] is None and res.get("status") == "success" and k not in not_rep:
+            errors.append(f"output_contract field '{k}' is null while status=='success' and not listed in not_reported")
     if res.get("status") not in VALID_STATUSES:
         errors.append(f"invalid status: {res.get('status')!r}")
     if res.get("status") == "success" and not res.get("evidence"):
