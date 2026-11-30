@@ -87,7 +87,7 @@ python3 "$SKILL_DIR/scripts/make_result.py" validate \
 ### 第 7 步：交付前自查清单
 - `/app/output/result.json` 存在、合法 JSON，包含 `case_id` 和全部 `output_contract` 字段；
 - `validate` 返回 `valid: true`，无 `TODO`/`TBD` 占位符；
-- `verification.checks[].status` 五态取值图例：`pass`（通过）、`warn`（有疑点但不阻断，已在 `uncertainty` 留痕）、`fail`（硬错误阻断）、`skipped`（前置条件缺失）、`n/a`（当前 case 不适用）；
+- `verification.checks[].status` 四态取值图例：`pass`（通过）、`warn`（有疑点但不阻断，已在 `uncertainty` 留痕）、`fail`（硬错误阻断）、`skipped`（前置条件缺失，非本项失败）；
 - `evidence[]` 锚点与页码已通过 `locate.py verify`；
 - 严重解析告警（扫描页、乱码、漏检表格等）已在 `uncertainty` 如实体现。
 

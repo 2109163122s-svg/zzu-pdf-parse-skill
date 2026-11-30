@@ -248,10 +248,14 @@ def cmd_finalize(case_path: str, answers_path: str, out_path: str, doc_path: str
     elif res.get("status") == "success" and not unanswered and (vr is None or vr.get("all_passed")):
         res["case_status"] = "complete"
         res["overall"] = "pass"
+        if not ans.get("status_reason"):
+            res["status_reason"] = f"Parsed {doc_meta.get('pages', 0)} pages; {len(res.get('evidence') or [])} evidence item(s) verified; all output_contract checks passed."
     else:
         if res.get("status") == "success" and unanswered:
             res["status"] = "partial"
             res["status_reason"] = f"Incomplete output_contract fields: {unanswered}"
+        elif not ans.get("status_reason") and "partial skeleton" in str(res.get("status_reason") or ""):
+            res["status_reason"] = "Partial result pending complete extraction or verification."
         res["case_status"] = "incomplete"
         res["overall"] = "partial"
 

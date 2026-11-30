@@ -280,6 +280,7 @@ def main():
              "--verify", ver_p, "--artifacts-dir", parsed_dir, "--out", full_res_p])
         full_res = json.load(open(full_res_p, encoding="utf-8"))
         assert full_res["status"] == "success" and full_res["case_status"] == "complete" and full_res["parse_status"] == "ok"
+        assert "partial skeleton" not in full_res["status_reason"], full_res["status_reason"]
         assert len(full_res["verification"]["checks"]) == 6 and len(full_res["artifacts"]) >= 2
         val_ok = json.loads(run([sys.executable, os.path.join(SCRIPTS, "make_result.py"), "validate", "--case", case_path, "--result", full_res_p]))
         assert val_ok["valid"] is True
@@ -289,6 +290,8 @@ def main():
         if os.path.exists(ex_p):
             ex_d = json.load(open(ex_p, encoding="utf-8"))
             assert "_example_notice" in ex_d and isinstance(ex_d.get("artifacts"), list)
+            assert ex_d["artifacts"][0]["name"] == "result.json", ex_d["artifacts"][0]
+            assert "partial skeleton" not in ex_d.get("status_reason", ""), ex_d.get("status_reason")
             assert {c["name"] for c in ex_d["verification"]["checks"]} == {c["name"] for c in full_res["verification"]["checks"]}
 
     print("ALL 11 REGRESSION SUITES PASSED!")
